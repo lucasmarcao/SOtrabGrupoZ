@@ -14,26 +14,33 @@ static int __init temp_sensor_init(void)
     int ret;
 
     ret = temp_sensor_core_init(&temp_sensor);
-    if (ret)
+    if (ret) {
+        pr_err("temp_sensor: falha ao inicializar o nucleo do sensor (%d)\n", ret);
         return ret;
+    }
 
     ret = alloc_chrdev_region(&temp_sensor.devt, 0, 1,
                               TEMP_SENSOR_DEVICE_NAME);
-    if (ret)
+    if (ret) {
+        pr_err("temp_sensor: falha ao alocar numero de dispositivo (%d)\n", ret);
         goto err_core;
+    }
 
     cdev_init(&temp_sensor.cdev, &temp_sensor_fops);
     temp_sensor.cdev.owner = THIS_MODULE;
 
     ret = cdev_add(&temp_sensor.cdev, temp_sensor.devt, 1);
-    if (ret)
+    if (ret) {
+        pr_err("temp_sensor: falha ao registrar cdev (%d)\n", ret);
         goto err_chrdev;
+    }
 
     /* class_create(name) e a API utilizada nos kernels Debian 13 (6.12). */
     temp_sensor.class = class_create(TEMP_SENSOR_CLASS_NAME);
     if (IS_ERR(temp_sensor.class)) {
         ret = PTR_ERR(temp_sensor.class);
         temp_sensor.class = NULL;
+        pr_err("temp_sensor: falha ao criar classe de dispositivo (%d)\n", ret);
         goto err_cdev;
     }
 
@@ -43,12 +50,17 @@ static int __init temp_sensor_init(void)
     if (IS_ERR(temp_sensor.device)) {
         ret = PTR_ERR(temp_sensor.device);
         temp_sensor.device = NULL;
+        pr_err("temp_sensor: falha ao criar /dev/%s (%d)\n",
+               TEMP_SENSOR_DEVICE_NAME, ret);
         goto err_class;
     }
 
     ret = temp_sensor_proc_init(&temp_sensor);
-    if (ret)
+    if (ret) {
+        pr_err("temp_sensor: falha ao criar /proc/%s (%d)\n",
+               TEMP_SENSOR_PROC_NAME, ret);
         goto err_device;
+    }
 
     pr_info("temp_sensor: modulo carregado; dispositivo /dev/%s; major=%u minor=%u\n",
             TEMP_SENSOR_DEVICE_NAME,

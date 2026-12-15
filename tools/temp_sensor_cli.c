@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -33,9 +34,16 @@ static int open_device(int writable)
     int flags = writable ? O_RDWR : O_RDONLY;
     int fd = open(TEMP_SENSOR_DEVICE_PATH, flags);
 
-    if (fd < 0)
+    if (fd < 0) {
+        int err = errno;
+
         fprintf(stderr, "Nao foi possivel abrir %s: %s\n",
-                TEMP_SENSOR_DEVICE_PATH, strerror(errno));
+                TEMP_SENSOR_DEVICE_PATH, strerror(err));
+        if (err == ENOENT)
+            fprintf(stderr, "Verifique se o modulo temp_sensor esta carregado.\n");
+        else if (err == EACCES || err == EPERM)
+            fprintf(stderr, "Tente executar o comando com sudo.\n");
+    }
     return fd;
 }
 
@@ -43,6 +51,10 @@ static int parse_interval(const char *text, __u32 *interval)
 {
     char *end = NULL;
     unsigned long value;
+
+    if (!text || *text == '\0' || *text == '-' || *text == '+' ||
+        isspace((unsigned char)*text))
+        return -1;
 
     errno = 0;
     value = strtoul(text, &end, 10);
@@ -59,15 +71,28 @@ static int parse_temperature(const char *text, __s32 *temperature_mc)
 {
     char *end = NULL;
     double value;
+    double scaled;
+    long long rounded;
+
+    if (!text || *text == '\0' || isspace((unsigned char)*text))
+        return -1;
 
     errno = 0;
     value = strtod(text, &end);
-    if (errno || end == text || *end != '\0' || !isfinite(value) ||
-        value < (double)TEMP_SENSOR_VALID_MIN_MC / 1000.0 ||
-        value > (double)TEMP_SENSOR_VALID_MAX_MC / 1000.0)
+    if (errno || end == text || *end != '\0' || !isfinite(value))
         return -1;
 
-    *temperature_mc = (__s32)(value * 1000.0);
+    scaled = value * 1000.0;
+    if (scaled < (double)TEMP_SENSOR_VALID_MIN_MC - 0.5 ||
+        scaled > (double)TEMP_SENSOR_VALID_MAX_MC + 0.5)
+        return -1;
+
+    rounded = (scaled >= 0.0) ? (long long)(scaled + 0.5)
+                              : (long long)(scaled - 0.5);
+    if (rounded < TEMP_SENSOR_VALID_MIN_MC || rounded > TEMP_SENSOR_VALID_MAX_MC)
+        return -1;
+
+    *temperature_mc = (__s32)rounded;
     return 0;
 }
 
@@ -125,6 +150,12 @@ static int command_history(int fd)
         return 1;
     }
 
+    if (history.count > TEMP_SENSOR_HISTORY_SIZE) {
+        fprintf(stderr, "Resposta invalida do driver: history.count=%u excede %u.\n",
+                history.count, TEMP_SENSOR_HISTORY_SIZE);
+        return 1;
+    }
+
     if (history.count == 0) {
         puts("Historico vazio.");
         return 0;
@@ -163,57 +194,83 @@ static int command_stats(int fd)
 
 int main(int argc, char **argv)
 {
+    struct temp_sensor_interval interval;
+    struct temp_sensor_limits limits;
     int fd;
     int result = 1;
-    int requires_write;
+    int requires_write = 0;
 
     if (argc < 2) {
         print_usage(argv[0]);
         return EXIT_FAILURE;
     }
 
-    requires_write = (strcmp(argv[1], "interval") == 0 ||
-                      strcmp(argv[1], "limits") == 0 ||
-                      strcmp(argv[1], "clear-history") == 0);
+    if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
+        print_usage(argv[0]);
+        return EXIT_SUCCESS;
+    }
+
+    if ((strcmp(argv[1], "status") == 0 ||
+         strcmp(argv[1], "current") == 0 ||
+         strcmp(argv[1], "history") == 0 ||
+         strcmp(argv[1], "stats") == 0) && argc == 2) {
+        requires_write = 0;
+    } else if (strcmp(argv[1], "clear-history") == 0 && argc == 2) {
+        requires_write = 1;
+    } else if (strcmp(argv[1], "interval") == 0 && argc == 3) {
+        if (parse_interval(argv[2], &interval.interval_ms) < 0) {
+            fprintf(stderr, "Intervalo invalido. Use um inteiro entre %u e %u ms.\n",
+                    TEMP_SENSOR_INTERVAL_MIN_MS, TEMP_SENSOR_INTERVAL_MAX_MS);
+            return EXIT_FAILURE;
+        }
+        requires_write = 1;
+    } else if (strcmp(argv[1], "limits") == 0 && argc == 4) {
+        if (parse_temperature(argv[2], &limits.min_mc) < 0 ||
+            parse_temperature(argv[3], &limits.max_mc) < 0) {
+            fprintf(stderr,
+                    "Temperatura invalida. Informe valores entre %.1f C e %.1f C.\n",
+                    (double)TEMP_SENSOR_VALID_MIN_MC / 1000.0,
+                    (double)TEMP_SENSOR_VALID_MAX_MC / 1000.0);
+            return EXIT_FAILURE;
+        }
+        if (limits.min_mc >= limits.max_mc) {
+            fprintf(stderr, "Limites invalidos. Informe min_C menor que max_C.\n");
+            return EXIT_FAILURE;
+        }
+        requires_write = 1;
+    } else {
+        print_usage(argv[0]);
+        return EXIT_FAILURE;
+    }
+
     fd = open_device(requires_write);
     if (fd < 0)
         return EXIT_FAILURE;
 
-    if (strcmp(argv[1], "status") == 0 && argc == 2) {
+    if (strcmp(argv[1], "status") == 0) {
         result = command_status(fd);
-    } else if (strcmp(argv[1], "current") == 0 && argc == 2) {
+    } else if (strcmp(argv[1], "current") == 0) {
         result = command_current(fd);
-    } else if (strcmp(argv[1], "history") == 0 && argc == 2) {
+    } else if (strcmp(argv[1], "history") == 0) {
         result = command_history(fd);
-    } else if (strcmp(argv[1], "stats") == 0 && argc == 2) {
+    } else if (strcmp(argv[1], "stats") == 0) {
         result = command_stats(fd);
-    } else if (strcmp(argv[1], "clear-history") == 0 && argc == 2) {
+    } else if (strcmp(argv[1], "clear-history") == 0) {
         if (ioctl(fd, TEMP_SENSOR_IOC_CLEAR_HISTORY) < 0)
             perror("ioctl CLEAR_HISTORY");
         else {
             puts("Historico limpo.");
             result = 0;
         }
-    } else if (strcmp(argv[1], "interval") == 0 && argc == 3) {
-        struct temp_sensor_interval interval;
-
-        if (parse_interval(argv[2], &interval.interval_ms) < 0) {
-            fprintf(stderr, "Intervalo invalido. Use um valor entre %u e %u ms.\n",
-                    TEMP_SENSOR_INTERVAL_MIN_MS, TEMP_SENSOR_INTERVAL_MAX_MS);
-        } else if (ioctl(fd, TEMP_SENSOR_IOC_SET_INTERVAL, &interval) < 0) {
+    } else if (strcmp(argv[1], "interval") == 0) {
+        if (ioctl(fd, TEMP_SENSOR_IOC_SET_INTERVAL, &interval) < 0) {
             perror("ioctl SET_INTERVAL");
         } else {
             printf("Intervalo configurado para %u ms.\n", interval.interval_ms);
             result = 0;
         }
-    } else if (strcmp(argv[1], "limits") == 0 && argc == 4) {
-        struct temp_sensor_limits limits;
-
-        if (parse_temperature(argv[2], &limits.min_mc) < 0 ||
-            parse_temperature(argv[3], &limits.max_mc) < 0 ||
-            limits.min_mc >= limits.max_mc) {
-            fprintf(stderr, "Limites invalidos. Informe min_C menor que max_C.\n");
-        } else if (ioctl(fd, TEMP_SENSOR_IOC_SET_LIMITS, &limits) < 0) {
+    } else if (strcmp(argv[1], "limits") == 0) {
+        if (ioctl(fd, TEMP_SENSOR_IOC_SET_LIMITS, &limits) < 0) {
             perror("ioctl SET_LIMITS");
         } else {
             printf("Limites configurados: ");
@@ -223,8 +280,6 @@ int main(int argc, char **argv)
             putchar('\n');
             result = 0;
         }
-    } else {
-        print_usage(argv[0]);
     }
 
     if (close(fd) < 0) {

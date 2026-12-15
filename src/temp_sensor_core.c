@@ -56,6 +56,9 @@ static void temp_sensor_sample_work(struct work_struct *work)
 
 int temp_sensor_core_init(struct temp_sensor_device *sensor)
 {
+    if (!sensor)
+        return -EINVAL;
+
     memset(sensor, 0, sizeof(*sensor));
     mutex_init(&sensor->lock);
     INIT_DELAYED_WORK(&sensor->sample_work, temp_sensor_sample_work);
@@ -77,6 +80,9 @@ int temp_sensor_core_init(struct temp_sensor_device *sensor)
 
 void temp_sensor_core_exit(struct temp_sensor_device *sensor)
 {
+    if (!sensor)
+        return;
+
     mutex_lock(&sensor->lock);
     sensor->running = false;
     mutex_unlock(&sensor->lock);
@@ -86,32 +92,40 @@ void temp_sensor_core_exit(struct temp_sensor_device *sensor)
 
 int temp_sensor_core_set_interval(struct temp_sensor_device *sensor, __u32 interval_ms)
 {
+    if (!sensor)
+        return -EINVAL;
     if (interval_ms < TEMP_SENSOR_INTERVAL_MIN_MS ||
         interval_ms > TEMP_SENSOR_INTERVAL_MAX_MS)
         return -EINVAL;
 
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
     if (!sensor->running) {
         mutex_unlock(&sensor->lock);
         return -ENODEV;
     }
     sensor->interval_ms = interval_ms;
-    mutex_unlock(&sensor->lock);
-
     mod_delayed_work(system_wq, &sensor->sample_work,
                      msecs_to_jiffies(interval_ms));
+    mutex_unlock(&sensor->lock);
     return 0;
 }
 
 int temp_sensor_core_set_limits(struct temp_sensor_device *sensor,
                                 const struct temp_sensor_limits *limits)
 {
-    if (!limits || limits->min_mc < TEMP_SENSOR_VALID_MIN_MC ||
+    if (!sensor || !limits ||
+        limits->min_mc < TEMP_SENSOR_VALID_MIN_MC ||
         limits->max_mc > TEMP_SENSOR_VALID_MAX_MC ||
         limits->min_mc >= limits->max_mc)
         return -EINVAL;
 
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
+    if (!sensor->running) {
+        mutex_unlock(&sensor->lock);
+        return -ENODEV;
+    }
     sensor->min_mc = limits->min_mc;
     sensor->max_mc = limits->max_mc;
     sensor->alert_active = (sensor->current_sample.temperature_mc < sensor->min_mc ||
@@ -123,10 +137,11 @@ int temp_sensor_core_set_limits(struct temp_sensor_device *sensor,
 int temp_sensor_core_get_current(struct temp_sensor_device *sensor,
                                  struct temp_sensor_sample *sample)
 {
-    if (!sample)
+    if (!sensor || !sample)
         return -EINVAL;
 
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
     *sample = sensor->current_sample;
     mutex_unlock(&sensor->lock);
     return 0;
@@ -138,11 +153,12 @@ int temp_sensor_core_get_history(struct temp_sensor_device *sensor,
     __u32 i;
     __u32 oldest;
 
-    if (!history)
+    if (!sensor || !history)
         return -EINVAL;
 
     memset(history, 0, sizeof(*history));
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
     history->count = sensor->history_count;
     oldest = (sensor->history_head + TEMP_SENSOR_HISTORY_SIZE -
               sensor->history_count) % TEMP_SENSOR_HISTORY_SIZE;
@@ -158,10 +174,11 @@ int temp_sensor_core_get_history(struct temp_sensor_device *sensor,
 int temp_sensor_core_get_limits(struct temp_sensor_device *sensor,
                                 struct temp_sensor_limits *limits)
 {
-    if (!limits)
+    if (!sensor || !limits)
         return -EINVAL;
 
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
     limits->min_mc = sensor->min_mc;
     limits->max_mc = sensor->max_mc;
     mutex_unlock(&sensor->lock);
@@ -171,11 +188,12 @@ int temp_sensor_core_get_limits(struct temp_sensor_device *sensor,
 int temp_sensor_core_get_status(struct temp_sensor_device *sensor,
                                 struct temp_sensor_status *status)
 {
-    if (!status)
+    if (!sensor || !status)
         return -EINVAL;
 
     memset(status, 0, sizeof(*status));
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
     status->current_sample = sensor->current_sample;
     status->limits.min_mc = sensor->min_mc;
     status->limits.max_mc = sensor->max_mc;
@@ -189,7 +207,15 @@ int temp_sensor_core_get_status(struct temp_sensor_device *sensor,
 
 int temp_sensor_core_clear_history(struct temp_sensor_device *sensor)
 {
-    mutex_lock(&sensor->lock);
+    if (!sensor)
+        return -EINVAL;
+
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
+    if (!sensor->running) {
+        mutex_unlock(&sensor->lock);
+        return -ENODEV;
+    }
     memset(sensor->history, 0, sizeof(sensor->history));
     sensor->history_head = 0;
     sensor->history_count = 0;
@@ -200,10 +226,17 @@ int temp_sensor_core_clear_history(struct temp_sensor_device *sensor)
 static int temp_sensor_set_single_limit(struct temp_sensor_device *sensor,
                                         bool set_minimum, __s32 value)
 {
+    if (!sensor)
+        return -EINVAL;
     if (value < TEMP_SENSOR_VALID_MIN_MC || value > TEMP_SENSOR_VALID_MAX_MC)
         return -EINVAL;
 
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
+    if (!sensor->running) {
+        mutex_unlock(&sensor->lock);
+        return -ENODEV;
+    }
     if ((set_minimum && value >= sensor->max_mc) ||
         (!set_minimum && value <= sensor->min_mc)) {
         mutex_unlock(&sensor->lock);
@@ -226,7 +259,7 @@ int temp_sensor_core_apply_command(struct temp_sensor_device *sensor, char *comm
     char *value;
     int ret;
 
-    if (!command)
+    if (!sensor || !command)
         return -EINVAL;
 
     command = strim(command);
@@ -236,7 +269,9 @@ int temp_sensor_core_apply_command(struct temp_sensor_device *sensor, char *comm
     if (str_has_prefix(command, "interval_ms=")) {
         __u32 interval;
 
-        value = command + sizeof("interval_ms=") - 1;
+        value = strim(command + sizeof("interval_ms=") - 1);
+        if (!*value)
+            return -EINVAL;
         ret = kstrtou32(value, 10, &interval);
         if (ret)
             return ret;
@@ -252,9 +287,10 @@ int temp_sensor_core_apply_command(struct temp_sensor_device *sensor, char *comm
         minimum = strsep(&value, ",");
         if (!minimum || !value)
             return -EINVAL;
-        maximum = value;
+        maximum = strim(value);
         minimum = strim(minimum);
-        maximum = strim(maximum);
+        if (!*minimum || !*maximum)
+            return -EINVAL;
 
         ret = kstrtoint(minimum, 10, &limits.min_mc);
         if (ret)
@@ -268,7 +304,9 @@ int temp_sensor_core_apply_command(struct temp_sensor_device *sensor, char *comm
     if (str_has_prefix(command, "min_mc=")) {
         __s32 minimum;
 
-        value = command + sizeof("min_mc=") - 1;
+        value = strim(command + sizeof("min_mc=") - 1);
+        if (!*value)
+            return -EINVAL;
         ret = kstrtoint(value, 10, &minimum);
         if (ret)
             return ret;
@@ -278,7 +316,9 @@ int temp_sensor_core_apply_command(struct temp_sensor_device *sensor, char *comm
     if (str_has_prefix(command, "max_mc=")) {
         __s32 maximum;
 
-        value = command + sizeof("max_mc=") - 1;
+        value = strim(command + sizeof("max_mc=") - 1);
+        if (!*value)
+            return -EINVAL;
         ret = kstrtoint(value, 10, &maximum);
         if (ret)
             return ret;
@@ -293,45 +333,51 @@ int temp_sensor_core_format_status(struct temp_sensor_device *sensor,
 {
     struct temp_sensor_status status;
     struct temp_sensor_stats stats;
+    int written;
     int ret;
 
-    if (!buffer || capacity == 0)
+    if (!sensor || !buffer || capacity == 0)
         return -EINVAL;
 
     ret = temp_sensor_core_get_status(sensor, &status);
     if (ret)
         return ret;
-    temp_sensor_stats_get(sensor, &stats);
+    ret = temp_sensor_stats_get(sensor, &stats);
+    if (ret)
+        return ret;
 
-    return scnprintf(buffer, capacity,
-                     "current_mc=%d\n"
-                     "sequence=%u\n"
-                     "interval_ms=%u\n"
-                     "min_mc=%d\n"
-                     "max_mc=%d\n"
-                     "alert_active=%u\n"
-                     "running=%u\n"
-                     "history_count=%u\n"
-                     "stats.opens=%llu\n"
-                     "stats.releases=%llu\n"
-                     "stats.reads=%llu\n"
-                     "stats.writes=%llu\n"
-                     "stats.ioctls=%llu\n"
-                     "stats.samples=%llu\n"
-                     "stats.alerts=%llu\n",
-                     status.current_sample.temperature_mc,
-                     status.current_sample.sequence,
-                     status.interval_ms,
-                     status.limits.min_mc,
-                     status.limits.max_mc,
-                     status.alert_active,
-                     status.running,
-                     status.history_count,
-                     (unsigned long long)stats.opens,
-                     (unsigned long long)stats.releases,
-                     (unsigned long long)stats.reads,
-                     (unsigned long long)stats.writes,
-                     (unsigned long long)stats.ioctls,
-                     (unsigned long long)stats.samples,
-                     (unsigned long long)stats.alerts);
+    written = snprintf(buffer, capacity,
+                       "current_mc=%d\n"
+                       "sequence=%u\n"
+                       "interval_ms=%u\n"
+                       "min_mc=%d\n"
+                       "max_mc=%d\n"
+                       "alert_active=%u\n"
+                       "running=%u\n"
+                       "history_count=%u\n"
+                       "stats.opens=%llu\n"
+                       "stats.releases=%llu\n"
+                       "stats.reads=%llu\n"
+                       "stats.writes=%llu\n"
+                       "stats.ioctls=%llu\n"
+                       "stats.samples=%llu\n"
+                       "stats.alerts=%llu\n",
+                       status.current_sample.temperature_mc,
+                       status.current_sample.sequence,
+                       status.interval_ms,
+                       status.limits.min_mc,
+                       status.limits.max_mc,
+                       status.alert_active,
+                       status.running,
+                       status.history_count,
+                       (unsigned long long)stats.opens,
+                       (unsigned long long)stats.releases,
+                       (unsigned long long)stats.reads,
+                       (unsigned long long)stats.writes,
+                       (unsigned long long)stats.ioctls,
+                       (unsigned long long)stats.samples,
+                       (unsigned long long)stats.alerts);
+    if (written < 0 || (size_t)written >= capacity)
+        return -ENOSPC;
+    return written;
 }
