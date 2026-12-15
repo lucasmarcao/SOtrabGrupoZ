@@ -162,11 +162,15 @@ A aplicação `temp_sensor_test` usa a operação `write()` para validar a confi
 
 ## 6. Validação e erros
 
-- Comando vazio ou chave desconhecida: `EINVAL`.
+- Comando vazio, chave desconhecida, valor não numérico ou byte NUL (`\0`) embutido: `EINVAL`.
 - Intervalo fora do intervalo permitido: `EINVAL`.
 - Limites fora da faixa ou mínimo maior/igual ao máximo: `EINVAL`.
+- Offset negativo na leitura: `EINVAL`.
 - Escrita com 128 bytes ou mais: `E2BIG`.
-- Falha ao copiar dados do usuário: `EFAULT`.
+- Ponteiro nulo ou falha ao copiar dados do usuário: `EFAULT`.
+- Sensor parado durante operação de configuração: `ENODEV`.
+- Buffer interno insuficiente para formatar o estado: `ENOSPC`.
+- Espera pelo mutex interrompida por sinal: `ERESTARTSYS` (exposto como `EINTR` quando não reiniciado).
 
 A rotina de escrita retorna a quantidade de bytes consumida quando o comando é aceito. Em caso de erro, retorna o código negativo correspondente, que aparece como `-1` e `errno` na aplicação de usuário.
 

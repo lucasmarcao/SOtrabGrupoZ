@@ -70,8 +70,8 @@ enum temp_sensor_stat_counter {
 
 void temp_sensor_stats_increment(struct temp_sensor_device *sensor,
                                  enum temp_sensor_stat_counter counter);
-void temp_sensor_stats_get(struct temp_sensor_device *sensor,
-                           struct temp_sensor_stats *stats);
+int temp_sensor_stats_get(struct temp_sensor_device *sensor,
+                          struct temp_sensor_stats *stats);
 
 /* Interfaces de usuario. */
 extern const struct file_operations temp_sensor_fops;

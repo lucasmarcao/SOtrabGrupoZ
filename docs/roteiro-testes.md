@@ -198,19 +198,16 @@ sudo ./scripts/run-tests.sh
 O programa `temp_sensor_test` verifica:
 
 1. leitura textual pelo `read()`;
-2. consulta da temperatura via `GET_CURRENT`;
-3. consulta do histórico via `GET_HISTORY`;
-4. configuração de intervalo válido;
-5. rejeição de intervalo abaixo do mínimo;
-6. configuração de limites válidos;
-7. rejeição de limites invertidos;
-8. escrita textual via `write()`;
-9. consulta das estatísticas;
-10. limpeza do histórico e confirmação de que ficou vazio.
+2. consulta da temperatura via `GET_CURRENT`, do estado completo via `GET_STATUS`, dos limites via `GET_LIMITS` e do histórico via `GET_HISTORY`;
+3. configuração de intervalo válido e rejeição de intervalos abaixo do mínimo e acima do máximo (`EINVAL`);
+4. configuração de limites válidos e rejeição de limites invertidos, iguais ou fora da faixa permitida (`EINVAL`);
+5. rejeição de comando `ioctl` desconhecido (`ENOTTY`) e ponteiro nulo (`EFAULT`);
+6. bloqueio de `ioctl` de escrita (`SET_INTERVAL`, `CLEAR_HISTORY`) em descritor aberto apenas para leitura (`EACCES`);
+7. escrita textual válida via `write()` e rejeição de comando desconhecido, vazio, valor não numérico, byte NUL embutido (`EINVAL`) e escrita acima de 128 bytes (`E2BIG`);
+8. consulta das estatísticas via `GET_STATS`;
+9. limpeza do histórico (`CLEAR_HISTORY`) e confirmação de que ficou vazio.
 
 Ao final, o programa tenta restaurar o intervalo e os limites padrão. O resultado esperado é `Resultado: 0 falha(s).`.
-
-**Cobertura:** o programa não executa todos os oito comandos `ioctl`. A CLI exercita `GET_STATUS`; `GET_LIMITS` não possui subcomando próprio na CLI atual. Esses comandos podem ser verificados por uma aplicação C adicional usando as estruturas e macros de `include/temp_sensor_ioctl.h`.
 
 ## 9. Teste de concorrência
 

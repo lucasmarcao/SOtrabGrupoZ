@@ -38,6 +38,12 @@ static ssize_t temp_sensor_read(struct file *file, char __user *user_buffer,
 
     if (!sensor)
         return -ENODEV;
+    if (!position || *position < 0)
+        return -EINVAL;
+    if (count == 0)
+        return 0;
+    if (!user_buffer)
+        return -EFAULT;
 
     length = temp_sensor_core_format_status(sensor, buffer, sizeof(buffer));
     if (length < 0)
@@ -61,10 +67,14 @@ static ssize_t temp_sensor_write(struct file *file, const char __user *user_buff
         return -ENODEV;
     if (count == 0)
         return 0;
+    if (!user_buffer)
+        return -EFAULT;
     if (count >= sizeof(command))
         return -E2BIG;
     if (copy_from_user(command, user_buffer, count))
         return -EFAULT;
+    if (memchr(command, '\0', count) != NULL)
+        return -EINVAL;
 
     command[count] = '\0';
     ret = temp_sensor_core_apply_command(sensor, command);

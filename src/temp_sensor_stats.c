@@ -1,3 +1,4 @@
+#include <linux/errno.h>
 #include <linux/string.h>
 
 #include "temp_sensor_internal.h"
@@ -29,13 +30,15 @@ void temp_sensor_stats_increment(struct temp_sensor_device *sensor,
     mutex_unlock(&sensor->lock);
 }
 
-void temp_sensor_stats_get(struct temp_sensor_device *sensor,
-                           struct temp_sensor_stats *stats)
+int temp_sensor_stats_get(struct temp_sensor_device *sensor,
+                          struct temp_sensor_stats *stats)
 {
     if (!sensor || !stats)
-        return;
+        return -EINVAL;
 
-    mutex_lock(&sensor->lock);
+    if (mutex_lock_interruptible(&sensor->lock))
+        return -ERESTARTSYS;
     *stats = sensor->stats;
     mutex_unlock(&sensor->lock);
+    return 0;
 }

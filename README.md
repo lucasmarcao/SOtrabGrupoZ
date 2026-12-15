@@ -271,8 +271,7 @@ O roteiro manual, os cenários adicionais e as limitações de cobertura estão 
 - O histórico é volátil: é perdido quando o módulo é removido ou recarregado.
 - O histórico armazena no máximo 32 amostras.
 - O timestamp é obtido por `ktime_get_ns()` e representa tempo monotônico em nanossegundos, não uma data/hora civil.
-- A interface de escrita textual aceita um comando por chamada, com tamanho inferior a 128 bytes.
-- O programa de testes não cobre automaticamente todos os comandos `ioctl`; consulte o roteiro para verificações complementares.
+- A interface de escrita textual aceita um comando por chamada, com tamanho inferior a 128 bytes e sem bytes NUL embutidos.
 
 ## 12. Referências
 

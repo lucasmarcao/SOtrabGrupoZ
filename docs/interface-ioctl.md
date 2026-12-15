@@ -160,10 +160,12 @@ O exemplo pressupõe que os headers do projeto estejam no caminho de inclusão e
 
 | Código | Situação típica |
 |---|---|
-| `EFAULT` | O ponteiro do argumento não permite copiar dados entre usuário e kernel. |
+| `EACCES` | Tentativa de executar operação de escrita (`SET_INTERVAL`, `SET_LIMITS`, `CLEAR_HISTORY`) em descritor aberto sem permissão de escrita (`O_RDONLY`). |
+| `EFAULT` | O ponteiro do argumento é nulo ou não permite copiar dados entre usuário e kernel. |
 | `EINVAL` | Intervalo ou limites inválidos. |
-| `ENODEV` | O estado interno não está disponível para a operação. |
-| `ENOTTY` | Código `ioctl` não reconhecido pelo driver. |
+| `ENODEV` | O estado interno não está disponível ou o sensor não está em execução. |
+| `ENOTTY` | Código `ioctl` ou identificador mágico não reconhecido pelo driver. |
+| `ERESTARTSYS` / `EINTR` | A espera pelo mutex interno foi interrompida por um sinal do sistema. |
 
 Em espaço de usuário, `ioctl()` retorna `-1` em caso de erro e define `errno` com o código correspondente.
 
